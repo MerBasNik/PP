@@ -24,10 +24,10 @@ Bank::Bank(const Money cash)
 AccountId Bank::OpenAccount()
 {
 	IncrementCountOperation();
-	std::lock_guard lock(m_mutex);
+	std::lock_guard accountsLock(m_accountsMutex);
 
 	const AccountId accountId = m_nextAccountId;
-	m_accountBalances.emplace(accountId, 0);
+	m_accounts.emplace(accountId, 0);
 	++m_nextAccountId;
 	return accountId;
 }
@@ -35,10 +35,11 @@ AccountId Bank::OpenAccount()
 Money Bank::CloseAccount(const AccountId account)
 {
 	IncrementCountOperation();
-	std::lock_guard lock(m_mutex);
+	std::lock_guard accountsLock(m_accountsMutex);
 
-	const Money balance = GetBalanceRef(account);
-	m_accountBalances.erase(account);
+	const Money balance = GetAccount(account).m_money;
+	std::lock_guard cashLock(m_cashMutex);
+	m_accounts.erase(account);
 	m_cash += balance;
 	return balance;
 }
@@ -47,9 +48,10 @@ void Bank::DepositMoney(const AccountId account, const Money amount)
 {
 	IncrementCountOperation();
 	VerifyBank(amount);
-	std::lock_guard lock(m_mutex);
-
-	Money& balance = GetBalanceRef(account);
+	std::shared_lock accountsLock(m_accountsMutex);
+	Account& target = GetAccount(account);
+	std::scoped_lock lock(target.m_mutex, m_cashMutex);
+	Money& balance = target.m_money;
 	if (m_cash < amount)
 	{
 		throw BankOperationError("not enough cash to deposit");
@@ -60,26 +62,20 @@ void Bank::DepositMoney(const AccountId account, const Money amount)
 
 void Bank::WithdrawMoney(const AccountId account, const Money amount)
 {
-	IncrementCountOperation();
-	VerifyBank(amount);
-	std::lock_guard lock(m_mutex);
-
-	Money& balance = GetBalanceRef(account);
-	if (balance < amount)
+	if (!TryWithdrawMoney(account, amount))
 	{
 		throw BankOperationError("amount greater than account balance");
 	}
-	balance -= amount;
-	m_cash += amount;
 }
 
 bool Bank::TryWithdrawMoney(const AccountId account, const Money amount)
 {
 	IncrementCountOperation();
 	VerifyBank(amount);
-	std::lock_guard lock(m_mutex);
-
-	Money& balance = GetBalanceRef(account);
+	std::shared_lock accountsLock(m_accountsMutex);
+	Account& target = GetAccount(account);
+	std::scoped_lock lock(target.m_mutex, m_cashMutex);
+	Money& balance = target.m_money;
 	if (balance < amount)
 	{
 		return false;
@@ -89,17 +85,49 @@ bool Bank::TryWithdrawMoney(const AccountId account, const Money amount)
 	return true;
 }
 
+void Bank::SendMoney(const AccountId from, const AccountId to, const Money amount)
+{
+	if (!TrySendMoney(from, to, amount))
+	{
+		throw BankOperationError("amount greater than account balance");
+	}
+}
+
+bool Bank::TrySendMoney(const AccountId from, const AccountId to, const Money amount)
+{
+	IncrementCountOperation();
+	VerifyBank(amount);
+	if (from == to)
+	{
+		throw std::invalid_argument("cannot send money to the same account");
+	}
+
+	std::shared_lock accountsLock(m_accountsMutex);
+	Account& actorFrom = GetAccount(from);
+	Account& actorTo = GetAccount(to);
+	std::scoped_lock lock(actorFrom.m_mutex, actorTo.m_mutex);
+	if (actorFrom.m_money < amount)
+	{
+		return false;
+	}
+	actorFrom.m_money -= amount;
+	actorTo.m_money += amount;
+	return true;
+}
+
 Money Bank::GetAccountBalance(const AccountId account) const
 {
 	IncrementCountOperation();
-	std::lock_guard lock(m_mutex);
-	return GetBalanceRef(account);
+	std::shared_lock accountsLock(m_accountsMutex);
+	const Account& target = GetAccount(account);
+	std::lock_guard lock(target.m_mutex);
+	return target.m_money;
 }
 
 Money Bank::GetCash() const
 {
 	IncrementCountOperation();
-	std::lock_guard lock(m_mutex);
+	std::lock_guard lock(m_cashMutex);
 	return m_cash;
 }
 
@@ -108,19 +136,24 @@ unsigned long long Bank::GetOperationsCount() const
 	return m_operationsCount.load();
 }
 
-Money& Bank::GetBalanceRef(const AccountId account)
+Account& Bank::GetAccount(const AccountId account)
 {
-	const auto it = m_accountBalances.find(account);
-	if (it == m_accountBalances.end())
+	const auto it = m_accounts.find(account);
+	if (it == m_accounts.end())
 	{
 		throw BankOperationError("account " + std::to_string(account) + " not found");
 	}
 	return it->second;
 }
 
-const Money& Bank::GetBalanceRef(const AccountId account) const
+const Account& Bank::GetAccount(const AccountId account) const
 {
-	return const_cast<Bank*>(this)->GetBalanceRef(account);
+	const auto it = m_accounts.find(account);
+	if (it == m_accounts.end())
+	{
+		throw BankOperationError("account " + std::to_string(account) + " not found");
+	}
+	return it->second;
 }
 
 void Bank::IncrementCountOperation() const

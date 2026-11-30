@@ -62,7 +62,7 @@ bool Actor::DepositFromWallet(Bank& bank, const AccountId dst, const Money amoun
 
 bool Actor::PayFromAccount(Bank& bank, const AccountId dst, const Money amount)
 {
-	return WithdrawToWallet(bank, amount) && DepositFromWallet(bank, dst, amount);
+	return m_accountId && bank.TrySendMoney(*m_accountId, dst, amount);
 }
 
 bool Actor::GiveCash(Actor& recipient, const Money amount)

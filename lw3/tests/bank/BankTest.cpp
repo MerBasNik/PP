@@ -278,3 +278,30 @@ TEST(BankMultithreadingTest, ParallelDepositsAndWithdrawalsDoNotLoseMoney)
 	EXPECT_EQ(bank.GetCash(), cashBefore);
 	EXPECT_EQ(bank.GetAccountBalance(accountId), balanceBefore);
 }
+
+TEST_F(BankTest, TransfersOnlyAccountMoney)
+{
+	const auto from = bank.OpenAccount();
+	const auto to = bank.OpenAccount();
+	bank.DepositMoney(from, 200);
+	bank.SendMoney(from, to, 200);
+	EXPECT_TRUE(bank.TrySendMoney(from, to, 0));
+	EXPECT_TRUE(bank.TrySendMoney(to, from, 50));
+	EXPECT_EQ(bank.GetAccountBalance(from), 50);
+	EXPECT_EQ(bank.GetAccountBalance(to), 150);
+	EXPECT_EQ(bank.GetCash(), 800);
+}
+
+TEST_F(BankTest, RejectedTransfersPreserveBalances)
+{
+	const auto from = bank.OpenAccount();
+	const auto to = bank.OpenAccount();
+	bank.DepositMoney(from, 10);
+
+	EXPECT_THROW(bank.SendMoney(from, to, 11), BankOperationError);
+	EXPECT_THROW(bank.SendMoney(from, to, -1), std::out_of_range);
+	EXPECT_THROW(bank.TrySendMoney(from, from, 0), std::invalid_argument);
+	EXPECT_EQ(bank.GetAccountBalance(from), 10);
+	EXPECT_EQ(bank.GetAccountBalance(to), 0);
+	EXPECT_EQ(bank.GetCash(), 990);
+}

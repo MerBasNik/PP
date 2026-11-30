@@ -35,11 +35,11 @@ TEST_F(MrBurnsTest, PaySalarySuccess)
 	EXPECT_EQ(m_bank.GetCash(), initialCash);
 }
 
-TEST_F(MrBurnsTest, PaySalaryUsesTryWithdrawAndDeposit)
+TEST_F(MrBurnsTest, PaySalaryUsesOneTransfer)
 {
 	const auto operationsBefore = m_bank.GetOperationsCount();
 	m_mrBurns.DoAction(m_bank);
-	EXPECT_EQ(m_bank.GetOperationsCount() - operationsBefore, 2u);
+	EXPECT_EQ(m_bank.GetOperationsCount() - operationsBefore, 1);
 }
 
 TEST_F(MrBurnsTest, PaySalaryDidntEnoughMoney)
