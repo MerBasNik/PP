@@ -2,7 +2,7 @@
 //
 // Несколько касс (отдельных процессов) продают и возвращают билеты на одни и те же поезда.
 // Места лежат в общей памяти (station.h), каждая касса ведёт свой журнал (journal.h).
-// Сейчас кассы НИКАК не синхронизированы — одно место может продаться дважды.
+// У каждой кассы свой экземпляр std::mutex, поэтому между процессами сохраняется гонка.
 #include "check.h"
 #include "journal.h"
 #include "spawn.h"
@@ -12,6 +12,7 @@
 #include <chrono>
 #include <format>
 #include <iostream>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
@@ -21,6 +22,8 @@ namespace
 {
 
 using Clock = std::chrono::steady_clock;
+
+std::mutex stationMutex;
 
 enum class Mode
 {
@@ -121,6 +124,7 @@ int RunOffice(const Options& options)
     while (Clock::now() < deadline)
     {
         // ---- одна операция кассы: от сих... ----
+        std::lock_guard lock(stationMutex);
 
         if (journal.Empty() || journal.Size() < sellThreshold(rng))
         {
