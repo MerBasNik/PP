@@ -2,17 +2,18 @@
 //
 // Несколько касс (отдельных процессов) продают и возвращают билеты на одни и те же поезда.
 // Места лежат в общей памяти (station.h), каждая касса ведёт свой журнал (journal.h).
-// У каждой кассы свой экземпляр std::mutex, поэтому между процессами сохраняется гонка.
 #include "check.h"
 #include "journal.h"
 #include "spawn.h"
 #include "station.h"
 
+#include <boost/interprocess/sync/named_mutex.hpp>
+#include <boost/interprocess/sync/scoped_lock.hpp>
+
 #include <charconv>
 #include <chrono>
 #include <format>
 #include <iostream>
-#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
@@ -22,8 +23,8 @@ namespace
 {
 
 using Clock = std::chrono::steady_clock;
-
-std::mutex stationMutex;
+namespace bip = boost::interprocess;
+constexpr char StationLockName[] = "station-lock";
 
 enum class Mode
 {
@@ -110,6 +111,7 @@ int RunOffice(const Options& options)
     SharedStation shared = SharedStation::Open();
     Station& station = shared.Get();
     Journal journal(options.id);
+    bip::named_mutex stationMutex(bip::open_or_create, StationLockName);
 
     std::mt19937 rng(std::random_device{}() + static_cast<unsigned>(options.id));
     std::uniform_int_distribution<int> randomTrain(0, TrainCount - 1);
@@ -124,7 +126,7 @@ int RunOffice(const Options& options)
     while (Clock::now() < deadline)
     {
         // ---- одна операция кассы: от сих... ----
-        std::lock_guard lock(stationMutex);
+        bip::scoped_lock<bip::named_mutex> lock(stationMutex);
 
         if (journal.Empty() || journal.Size() < sellThreshold(rng))
         {
@@ -166,6 +168,7 @@ int RunStation(const Options& options)
 {
     SharedStation shared = SharedStation::Create();
     ClearJournals();
+    bip::named_mutex::remove(StationLockName);
 
     const auto start = Clock::now();
     const auto results = RunOffices(options.offices, {"--seconds", std::to_string(options.seconds)},
