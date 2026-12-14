@@ -12,12 +12,14 @@
 
 #include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <format>
 #include <iostream>
 #include <optional>
 #include <random>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace
 {
@@ -39,6 +41,7 @@ struct Options
     int offices = 0;  // --run: сколько касс запустить
     int id = 0;       // --office: номер этой кассы, 1..MaxOffices
     int seconds = 0;
+    int crashAfter = 0;
 };
 
 // Возвращает 0, если аргумент не является положительным целым.
@@ -69,6 +72,14 @@ std::optional<Options> ParseArgs(int argc, char* argv[])
             options.id = ParsePositive(argv[++i]);
         else if (arg == "--seconds" && i + 1 < argc)
             options.seconds = ParsePositive(argv[++i]);
+        else if (arg == "--crash-after" && i + 1 < argc)
+        {
+            options.crashAfter = ParsePositive(argv[++i]);
+            if (options.crashAfter == 0)
+            {
+	            return std::nullopt;
+            }
+        }
         else
             return std::nullopt;
     }
@@ -138,6 +149,10 @@ int RunOffice(const Options& options)
             if (seat >= 0)
             {
                 journal.Add({t, seat});
+                if (options.id == 1 && options.crashAfter > 0 && operations >= options.crashAfter)
+                {
+                    std::abort();
+                }
                 train.seats[seat] = options.id;
             }
             // Если мест нет — пассажир уходит ни с чем, это тоже операция.
@@ -171,7 +186,12 @@ int RunStation(const Options& options)
     bip::named_mutex::remove(StationLockName);
 
     const auto start = Clock::now();
-    const auto results = RunOffices(options.offices, {"--seconds", std::to_string(options.seconds)},
+    std::vector<std::string> officeArgs{"--seconds", std::to_string(options.seconds)};
+    if (options.crashAfter > 0)
+    {
+    	officeArgs.insert(officeArgs.end(), {"--crash-after", std::to_string(options.crashAfter)});
+    }
+    const auto results = RunOffices(options.offices, officeArgs,
                                     std::chrono::seconds(options.seconds + 5));
     const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
 
@@ -227,8 +247,8 @@ int main(int argc, char* argv[])
     if (!options)
     {
         std::cerr << std::format("Usage:\n"
-                                 "  {0} --run --offices <1..{1}> --seconds <N>\n"
-                                 "  {0} --office --id <1..{1}> --seconds <N>\n"
+                                 "  {0} --run --offices <1..{1}> --seconds <N> [--crash-after <K>]\n"
+                                 "  {0} --office --id <1..{1}> --seconds <N> [--crash-after <K>]\n"
                                  "  {0} --check\n",
                                  argv[0], MaxOffices);
         return 1;
