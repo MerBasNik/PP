@@ -1,2 +1,5 @@
-./build
-./cmake-build-debug
+build/
+cmake-build-*/
+.idea/
+.DS_Store
+/lw2/experiment/
