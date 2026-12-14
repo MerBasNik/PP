@@ -7,16 +7,18 @@
 #include "spawn.h"
 #include "station.h"
 
-#include <boost/interprocess/sync/named_mutex.hpp>
+#include <boost/interprocess/sync/file_lock.hpp>
 #include <boost/interprocess/sync/scoped_lock.hpp>
 
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
 #include <format>
 #include <iostream>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,7 +28,7 @@ namespace
 
 using Clock = std::chrono::steady_clock;
 namespace bip = boost::interprocess;
-constexpr char StationLockName[] = "station-lock";
+constexpr char StationLockPath[] = "station.lock";
 
 enum class Mode
 {
@@ -122,7 +124,7 @@ int RunOffice(const Options& options)
     SharedStation shared = SharedStation::Open();
     Station& station = shared.Get();
     Journal journal(options.id);
-    bip::named_mutex stationMutex(bip::open_or_create, StationLockName);
+    bip::file_lock stationLock(StationLockPath);
 
     std::mt19937 rng(std::random_device{}() + static_cast<unsigned>(options.id));
     std::uniform_int_distribution<int> randomTrain(0, TrainCount - 1);
@@ -137,7 +139,7 @@ int RunOffice(const Options& options)
     while (Clock::now() < deadline)
     {
         // ---- одна операция кассы: от сих... ----
-        bip::scoped_lock<bip::named_mutex> lock(stationMutex);
+        bip::scoped_lock<bip::file_lock> lock(stationLock);
 
         if (journal.Empty() || journal.Size() < sellThreshold(rng))
         {
@@ -183,7 +185,10 @@ int RunStation(const Options& options)
 {
     SharedStation shared = SharedStation::Create();
     ClearJournals();
-    bip::named_mutex::remove(StationLockName);
+    if (!std::ofstream(StationLockPath, std::ios::app))
+    {
+        throw std::runtime_error("Не удалось открыть station.lock");
+    }
 
     const auto start = Clock::now();
     std::vector<std::string> officeArgs{"--seconds", std::to_string(options.seconds)};
